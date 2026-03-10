@@ -1,0 +1,127 @@
+name: AutoGuard AI Tests
+
+on:
+  push:
+    branches: [main, master, develop]
+  pull_request:
+    branches: [main, master]
+  schedule:
+    # Run security tests daily at 2 AM UTC
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Get pnpm store directory
+        shell: bash
+        run: |
+          echo "STORE_PATH=$(pnpm store path --silent)" >> $GITHUB_OUTPUT
+        id: pnpm-cache
+
+      - name: Setup pnpm cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.pnpm-cache.outputs.STORE_PATH }}
+          key: ${{ runner.os }}-pnpm-store-${{ hashFiles('**/pnpm-lock.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-pnpm-store-
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Run linting
+        run: pnpm lint
+        continue-on-error: true
+
+      - name: Run API tests
+        run: |
+          cd apps/api
+          pnpm dev &
+          sleep 5
+          curl -s http://localhost:3000/api/health || exit 1
+        continue-on-error: true
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: test-reports/
+          retention-days: 30
+
+  security-tests:
+    runs-on: ubuntu-latest
+    needs: test
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v2
+        with:
+          version: 8
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm build
+
+      - name: Run security tests
+        run: |
+          curl -X POST http://localhost:3000/api/testing/run-security-tests \
+            -H "Content-Type: application/json" \
+            -d '{"targetId": "*"}'
+        continue-on-error: true
+
+      - name: Generate security report
+        run: |
+          curl -X POST http://localhost:3000/api/testing/reports/generate \
+            -H "Content-Type: application/json" \
+            -d '{"format": "html"}'
+        continue-on-error: true
+
+      - name: Upload security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-report
+          path: test-reports/
+          retention-days: 30
+
+  notify:
+    runs-on: ubuntu-latest
+    needs: [test, security-tests]
+    if: failure()
+    
+    steps:
+      - name: Notify on failure
+        run: |
+          echo "::error::Tests failed. Please check the test results."
+          # Add webhook notification here if configured

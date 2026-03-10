@@ -1,0 +1,15 @@
+{
+  "name": "autoguard-ai",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:api": "pnpm --filter @autoguard-ai/api dev",
+    "dev:web": "pnpm --filter @autoguard-ai/web dev",
+    "build": "pnpm -r build",
+    "lint": "pnpm -r lint"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.3"
+  }
+}
